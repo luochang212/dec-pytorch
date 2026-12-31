@@ -1,5 +1,4 @@
 import os
-import copy
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -256,11 +255,11 @@ def init_cluster_centers(encoder, data_loader, n_clusters, device, y_true=None):
     return kmeans, y_pred, init_acc
 
 
-def train_dec(model, data_loader, epochs, device, X, y_true=None, interval=10):
+def train_dec(model, data_loader, epochs, device, X, y_true=None, interval=10, tol=0.001, history=None):
     """通过目标分布引导聚类优化"""
 
-    # 记录最优模型
-    best_model, best_acc = None, None
+    # 只按全量样本的簇分配变化判断收敛
+    previous = infer_embeddings(model, X, device=device)
 
     optimizer = optim.Adam([
         {'params': model.encoder.parameters(), 'lr': 1e-6},
@@ -291,20 +290,17 @@ def train_dec(model, data_loader, epochs, device, X, y_true=None, interval=10):
         if (epoch + 1) % interval == 0:
             print(f"DEC Train Epoch {epoch+1}/{epochs}, Loss: {avg_loss:.4f}")
 
-        if y_true is not None:
-            # 计算准确率
-            with torch.no_grad():
-                input = torch.from_numpy(X).float().to(device)
-                y_pred = model(input).argmax(1).cpu().numpy()
-            current_acc = acc(y_true, y_pred)
+        if (epoch + 1) % interval == 0 or epoch + 1 == epochs:
+            current = infer_embeddings(model, X, device=device)
+            changed = float(np.mean(current != previous))
+            if history is not None:
+                history.append((epoch + 1, changed))
+            previous = current
+            if changed < tol:
+                break
+            model.train()
 
-            # 更新最优模型
-            if best_acc is None or current_acc > best_acc:
-                best_model = copy.deepcopy(model)
-                best_acc = current_acc
-                print(f'===== best_acc: {best_acc:.4f} =====')
-
-    return model if best_model is None else best_model, best_acc
+    return model, None if y_true is None else acc(y_true, previous)
 
 
 def save_full_model(dec_model, config):
@@ -385,7 +381,7 @@ def main():
     # 执行编码器预训练代码
     auto_encoder = pretrain(autoencoder=auto_encoder,
                             data_loader=pretrain_loader,
-                            epochs=50,
+                            epochs=config["pretrain_epochs"],
                             device=device,
                             interval=config["update_interval"])
 
@@ -422,9 +418,9 @@ def main():
                                    device=device,
                                    X=X,
                                    y_true=y_true,
-                                   interval=config["update_interval"])
+                                   interval=config["update_interval"], tol=config["tol"])
 
-    # 保存最优模型
+    # 保存停止时的模型
     save_full_model(dec_model, config)
     save_args_model(dec_model, config)
 

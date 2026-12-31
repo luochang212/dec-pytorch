@@ -122,7 +122,7 @@ def gen_image_embed(images):
         for result in futures:
             results.extend(result)
 
-    assert len(results) == len(image_batches)
+    assert len(results) == len(images)
     return results
 
 
