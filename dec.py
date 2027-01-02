@@ -249,6 +249,7 @@ def init_cluster_centers(encoder, data_loader, n_clusters, device, y_true=None):
             indices.append(idx)
         features = torch.cat(features).numpy()
         indices = torch.cat(indices).numpy()
+        features = features[np.argsort(indices)]
         kmeans = KMeans(n_clusters=n_clusters, n_init=20)
         y_pred = kmeans.fit_predict(features)
     init_acc = None if y_true is None else acc(y_true, y_pred)
